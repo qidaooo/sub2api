@@ -48,6 +48,12 @@ func newOpenAIWSUserSlotTestServer(t *testing.T, userSlotFree func(attempt int32
 	}))
 	t.Cleanup(upstream.Close)
 
+	url, _ := newOpenAIWSLocalGateway(t, upstream.URL, userSlotFree, false, service.OpenAIWSIngressModeCtxPool)
+	return url, &upstreamMessages
+}
+
+func newOpenAIWSLocalGateway(t *testing.T, upstreamURL string, userSlotFree func(int32) bool, interrupts bool, mode string) (string, *concurrencyCacheMock) {
+	t.Helper()
 	groupID := int64(4301)
 	accounts := []service.Account{{
 		ID:          9951,
@@ -60,11 +66,11 @@ func newOpenAIWSUserSlotTestServer(t *testing.T, userSlotFree func(attempt int32
 		Priority:    1,
 		Credentials: map[string]any{
 			"api_key":  "sk-slot-wait",
-			"base_url": upstream.URL,
+			"base_url": upstreamURL,
 		},
 		Extra: map[string]any{
 			"openai_apikey_responses_websockets_v2_enabled": true,
-			"openai_apikey_responses_websockets_v2_mode":    service.OpenAIWSIngressModeCtxPool,
+			"openai_apikey_responses_websockets_v2_mode":    mode,
 		},
 	}}
 
@@ -77,6 +83,7 @@ func newOpenAIWSUserSlotTestServer(t *testing.T, userSlotFree func(attempt int32
 	cfg.Gateway.OpenAIWS.APIKeyEnabled = true
 	cfg.Gateway.OpenAIWS.ResponsesWebsocketsV2 = true
 	cfg.Gateway.OpenAIWS.ModeRouterV2Enabled = true
+	cfg.Gateway.OpenAIWS.ForwardResponseInterrupt = interrupts
 	cfg.Gateway.OpenAIWS.DialTimeoutSeconds = 3
 	cfg.Gateway.OpenAIWS.ReadTimeoutSeconds = 3
 	cfg.Gateway.OpenAIWS.WriteTimeoutSeconds = 3
@@ -85,12 +92,6 @@ func newOpenAIWSUserSlotTestServer(t *testing.T, userSlotFree func(attempt int32
 	rateLimitSvc := service.NewRateLimitService(accountRepo, nil, cfg, nil, nil)
 	billingCacheSvc := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
 	t.Cleanup(billingCacheSvc.Stop)
-	gatewaySvc := service.NewOpenAIGatewayService(
-		accountRepo, nil, nil, nil, nil, nil, nil, cfg, nil, nil,
-		service.NewBillingService(cfg, nil), rateLimitSvc, billingCacheSvc, nil,
-		&service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil,
-	)
-
 	var userAttempts atomic.Int32
 	cache := &concurrencyCacheMock{
 		acquireUserSlotFn: func(ctx context.Context, userID int64, maxConcurrency int, requestID string) (bool, error) {
@@ -100,11 +101,17 @@ func newOpenAIWSUserSlotTestServer(t *testing.T, userSlotFree func(attempt int32
 			return true, nil
 		},
 	}
+	concurrency := service.NewConcurrencyService(cache)
+	gatewaySvc := service.NewOpenAIGatewayService(
+		accountRepo, nil, nil, nil, nil, nil, nil, cfg, nil, concurrency,
+		service.NewBillingService(cfg, nil), rateLimitSvc, billingCacheSvc, nil,
+		&service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil,
+	)
 	h := &OpenAIGatewayHandler{
 		gatewayService:      gatewaySvc,
 		billingCacheService: billingCacheSvc,
 		apiKeyService:       &service.APIKeyService{},
-		concurrencyHelper:   NewConcurrencyHelper(service.NewConcurrencyService(cache), SSEPingFormatNone, time.Second),
+		concurrencyHelper:   NewConcurrencyHelper(concurrency, SSEPingFormatNone, time.Second),
 		maxAccountSwitches:  1,
 	}
 
@@ -124,7 +131,7 @@ func newOpenAIWSUserSlotTestServer(t *testing.T, userSlotFree func(attempt int32
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 
-	return "ws" + strings.TrimPrefix(server.URL, "http") + "/openai/v1/responses", &upstreamMessages
+	return "ws" + strings.TrimPrefix(server.URL, "http") + "/openai/v1/responses", cache
 }
 
 func dialOpenAIWSUserSlotTestClient(t *testing.T, url string) *coderws.Conn {
