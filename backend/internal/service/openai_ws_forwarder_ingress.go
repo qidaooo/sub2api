@@ -525,15 +525,26 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		return clientConn.Write(writeCtx, coderws.MessageText, message)
 	}
 
-	readClientMessage := func() ([]byte, error) {
-		idleTimeout := s.openAIWSIngressInterTurnIdleTimeout()
-		msgType, payload, readErr := ReadOpenAIWSClientMessage(
-			ctx,
-			clientConn,
-			idleTimeout,
-			coderws.StatusNormalClosure,
-			"websocket idle timeout",
-		)
+	var pending *openAIWSInterruptRead
+	defer func() {
+		// Upstream failure may have ended the relay before its outstanding read was consumed.
+		if pending != nil {
+			pending.cancel()
+			<-pending.done
+		}
+	}()
+	readClientMessage := func(idleTimeout time.Duration) ([]byte, error) {
+		var msgType coderws.MessageType
+		var payload []byte
+		var readErr error
+		if pending != nil {
+			msgType, payload, readErr = waitOpenAIWSClientRead(ctx, clientConn, idleTimeout,
+				coderws.StatusNormalClosure, "websocket idle timeout", nil, nil, pending.done)
+			pending = nil
+		} else {
+			msgType, payload, readErr = ReadOpenAIWSClientMessage(ctx, clientConn, idleTimeout,
+				coderws.StatusNormalClosure, "websocket idle timeout")
+		}
 		if readErr != nil {
 			var closeErr *OpenAIWSClientCloseError
 			if errors.As(readErr, &closeErr) && closeErr.StatusCode() == coderws.StatusNormalClosure {
@@ -911,7 +922,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				ttl := s.openAIWSResponseStickyTTL()
 				logOpenAIWSBindResponseAccountWarn(groupID, account.ID, responseID, stateStore.BindResponseAccount(ctx, groupID, responseID, account.ID, ttl))
 			}
-			nextClientMessage, readErr := readClientMessage()
+			nextClientMessage, readErr := readClientMessage(s.openAIWSIngressInterTurnIdleTimeout())
 			if readErr != nil {
 				if isOpenAIWSSessionPreempted(ctx) {
 					return errOpenAIWSSessionPreempted
@@ -1121,6 +1132,38 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	}
 
 	var rejectedFieldRetryState *openAIResponsesRejectedFieldRetryState
+	interruptsEnabled := ingressMode == OpenAIWSIngressModeCtxPool && s.cfg != nil && s.cfg.Gateway.OpenAIWS.ForwardResponseInterrupt
+	readNextTurn := func(completedID string) ([]byte, error) {
+		responded := pending.finish()
+		idle := s.openAIWSIngressInterTurnIdleTimeout()
+		deadline := time.Now().Add(idle)
+		for skipped := 0; ; skipped++ {
+			raw, err := readClientMessage(idle)
+			if err != nil || !interruptsEnabled {
+				return raw, err
+			}
+			target := openAIWSInterruptID(raw)
+			if target == "" {
+				return raw, err
+			}
+			if target == completedID && !responded {
+				if err := writeClientMessage(interruptFailed(target)); err != nil {
+					return nil, err
+				}
+				responded = true
+			}
+			// An interrupt is never a turn, even when it races with completion.
+			if skipped >= 4 {
+				return nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "too many interrupt frames", nil)
+			}
+			if idle > 0 {
+				idle = time.Until(deadline)
+				if idle <= 0 {
+					return nil, NewOpenAIWSClientCloseError(coderws.StatusNormalClosure, "websocket idle timeout", context.DeadlineExceeded)
+				}
+			}
+		}
+	}
 	sendAndRelay := func(turn int, lease *openAIWSConnLease, payload []byte, payloadBytes int, originalModel string, imageBillingModel string, imageSizeTier string, imageInputSize string, requestedReasoningEffort *string, allowPrevResponseRecovery bool) (*OpenAIForwardResult, error) {
 		responseModelObserver := &upstreamResponseModelObserver{}
 		if lease == nil {
@@ -1159,6 +1202,8 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		}
 
 		responseID := ""
+		interruptAck := false
+		defer func() { pending.finish() }()
 		usage := OpenAIUsage{}
 		imageCounter := newOpenAIImageOutputCounter()
 		var firstTokenMs *int
@@ -1202,6 +1247,12 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 
 			eventType, eventResponseID, _ := parseOpenAIWSEventEnvelope(upstreamMessage)
+			if interruptsEnabled && isOpenAIWSInterruptAck(eventType) {
+				if interruptAck || !pending.matchesAck(upstreamMessage) {
+					continue
+				}
+				interruptAck = true
+			}
 			responseModelObserver.ObserveOpenAI(upstreamMessage, eventType)
 			if responseID == "" && eventResponseID != "" {
 				responseID = eventResponseID
@@ -1333,6 +1384,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				tokenEventCount++
 			}
 			isTerminalEvent := isOpenAIWSTerminalEvent(eventType)
+			waitForAck := (isTerminalEvent || terminateOnRelayedError) && pending.finish() && !interruptAck
 			if isTerminalEvent {
 				terminalEventCount++
 			}
@@ -1393,10 +1445,23 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					}
 				} else {
 					wroteDownstream = true
+					if interruptsEnabled && pending == nil && eventType == "response.created" {
+						if id := gjson.GetBytes(upstreamMessage, "response.id").Str; id != "" {
+							responseID = id
+							pending = startOpenAIWSInterruptRead(ctx, clientConn, lease, id, s.openAIWSWriteTimeout())
+						}
+					}
 					markOpenAIWSClientVisibleFailure(c, eventType, upstreamMessage)
 				}
 			}
 			if isTerminalEvent || terminateOnRelayedError {
+				// Codex can receive the terminal event before the acknowledgement.
+				// Never leave a delayed acknowledgement on a reusable connection.
+				if waitForAck {
+					if clientDisconnected || pending.drainAck(ctx, lease, writeClientMessage) != nil {
+						clientDisconnected = true
+					}
+				}
 				terminalEvent := "error"
 				if isTerminalEvent {
 					terminalEvent = s.handleOpenAIWSTerminalTransientFailure(ctx, account, mappedModel, lease.HandshakeHeaders(), upstreamMessage)
@@ -2136,19 +2201,23 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			lastTurnPayload = nil
 		}
 
-		if responseID != "" && stateStore != nil {
+		if pending != nil && pending.retire {
+			resetSessionLease(false)
+			connID = ""
+		}
+		if connID != "" && responseID != "" && stateStore != nil {
 			ttl := s.openAIWSResponseStickyTTL()
 			logOpenAIWSBindResponseAccountWarn(groupID, account.ID, responseID, stateStore.BindResponseAccount(ctx, groupID, responseID, account.ID, ttl))
 			stateStore.BindResponseConn(responseID, connID, ttl)
 		}
-		if stateStore != nil && storeDisabled && sessionHash != "" {
+		if connID != "" && stateStore != nil && storeDisabled && sessionHash != "" {
 			stateStore.BindSessionConn(groupID, sessionHash, connID, s.openAIWSSessionStickyTTL())
 		}
 		if connID != "" {
 			preferredConnID = connID
 		}
 
-		nextClientMessage, readErr := readClientMessage()
+		nextClientMessage, readErr := readNextTurn(responseID)
 		if readErr != nil {
 			if isOpenAIWSSessionPreempted(ctx) {
 				return errOpenAIWSSessionPreempted
