@@ -59,6 +59,21 @@ func readOpenAIWSClientMessageWithTimeoutStart(
 		readDone <- openAIWSClientReadResult{messageType: messageType, payload: payload, err: err}
 	}()
 
+	return waitOpenAIWSClientRead(controlCtx, conn, timeout, timeoutStatus, timeoutReason, timeoutStart, timeoutActive, readDone)
+}
+
+// A read started during inference becomes the normal inter-turn read when the
+// response ends. Start the idle timer here, not while the upstream is working.
+func waitOpenAIWSClientRead(
+	controlCtx context.Context,
+	conn *coderws.Conn,
+	timeout time.Duration,
+	timeoutStatus coderws.StatusCode,
+	timeoutReason string,
+	timeoutStart <-chan struct{},
+	timeoutActive func() bool,
+	readDone <-chan openAIWSClientReadResult,
+) (coderws.MessageType, []byte, error) {
 	var timer *time.Timer
 	var timeoutCh <-chan time.Time
 	startTimeout := func() {
