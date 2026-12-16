@@ -694,7 +694,7 @@ function groupFixture() {
     assert.equal(pausedRow.querySelector("[data-enable]").checked, false);
     const pausedRun = pausedRow.querySelector("[data-candy-run]");
     assert.equal(pausedRun.disabled, false);
-    assert.match(pausedRun.textContent, /单测/);
+    assert.match(pausedRun.textContent, /测智商/);
     pausedRun.click();
     assert.equal(submissions.at(-1).type, "candy");
     assert.deepEqual([...submissions.at(-1).targets].map((t) => [t.group_id, t.account_id]), [[202, 55]]);

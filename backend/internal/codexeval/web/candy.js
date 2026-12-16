@@ -57,7 +57,7 @@ function renderCandyRow(a) {
   const single = a.disabled ? 'data-tip="仅测试此账户，保持暂停调度"' : "";
   const button = progress
     ? `<button class="btn ghost" type="button" aria-label="测试中 ${progress}" data-tip disabled>${icon("loader-circle", "spin")}<span class="mono">${progress}</span></button>`
-    : `<button class="btn" type="button" data-candy-run="${esc(a.id)}" ${disabledFor(blocker) || single}>${icon("play")}${a.disabled ? "单测" : "测试"}</button>`;
+    : `<button class="btn" type="button" data-candy-run="${esc(a.id)}" ${disabledFor(blocker) || single}>${icon("play")}测智商</button>`;
 
   return credentialRow({
     type: "candy", credential: a, selected: candySelected.has(a.id), open: candyExpanded.has(a.id), selectable: !a.disabled && !blocker, button,
