@@ -481,7 +481,7 @@ func TestCodexInspectionFingerprintModeAndWildcards(t *testing.T) {
 	s.GroupID = 101
 	s.TestType = "fingerprint"
 	s.MaxTestsPerAccount = 3
-	s.Model = "unmatched-custom-model-for-degradation"
+	s.Model = "gpt-6.3-astra"
 	s.IncludePatterns = []string{"*@team.io"}
 	s.ExcludePatterns = []string{"codex-excluded"}
 	i.configure(s)

@@ -183,14 +183,16 @@ function collectionOutcome(p, total, showModel = false) {
 }
 function collectionButton(type, credential, progress, label) {
   if (progress) return `<button class="btn ghost" type="button" data-${type}-cancel="${esc(credential.id)}" ${pending || progress.phase === "cancelling" ? "disabled" : ""}>停止</button>`;
-  return `<button class="btn" type="button" data-${type}-run="${esc(credential.id)}" ${disabledFor(runBlocker(type + "-", credential))}>${icon("play")}${esc(label)}</button>`;
+  const blocked = singleRunBlocker(type + "-", credential);
+  const tip = credential.disabled ? 'data-tip="仅测试此账户，保持暂停调度"' : "";
+  return `<button class="btn" type="button" data-${type}-run="${esc(credential.id)}" ${disabledFor(blocked) || tip}>${icon("play")}${esc(label)}</button>`;
 }
 // The latest result of a single-prompt test: its verdict and model, then its usage.
 const latestResult = (r, verdict) => r
   ? `<div class="latest-top">${verdict(r)}${modelMeta(r)}</div><div class="metrics">${r.skipped ? "" : metrics(r)}</div>`
   : `<span class="none">尚未测试</span>`;
 // A record's time, model and usage, as history cards and detail dialogs head it.
-const recordMeta = (r, extraMetaHTML = "") => `<div class="result-meta">${metric("calendar", "测试时间", fmtTime(r.time))}${modelMeta(r)}${extraMetaHTML}</div><span class="metrics">${metrics(r)}</span>`;
+const recordMeta = (r, extraMetaHTML = "") => `<div class="result-meta">${metric("calendar", "测试时间", fmtTime(r.time))}${modelMeta(r)}${r.reported_model ? metric("astroid", "接口返回模型", "返回 " + r.reported_model, "model-meta") : ""}${extraMetaHTML}</div><span class="metrics">${metrics(r)}</span>`;
 function historyCard(r, contentHTML, extraMetaHTML = "") {
   return `<article class="history-card">
     <div class="history-card-head record-meta">${recordMeta(r, extraMetaHTML)}</div>

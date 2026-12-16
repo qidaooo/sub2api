@@ -1,7 +1,6 @@
 "use strict";
 const BASE = "/api/v1/admin/codex-eval";
 const DEFAULT_MODEL = "gpt-6.1-sol";
-const DEFAULT_EFFORT = "low";
 const DEFAULT_EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
 const HIDDEN_MODEL = (id) => id.toLowerCase().includes("image");
 const tabNames = ["candy", "fingerprint", "pelican", "siwc", "settings"];
@@ -68,8 +67,8 @@ function fillModels() {
     $(id).dataset.initialized = "true";
   };
   fill("model", ids, candyPrefs().model || "gpt-6.3-astra");
-  fill("fp-model", probeModels, stored(PREF_STORE + ".fingerprint")?.model);
-  fill("pl-model", ids, stored(PREF_STORE + ".pelican")?.model);
+  fill("fp-model", probeModels, stored(PREF_STORE + ".fingerprint")?.model || "gpt-6.3-astra");
+  fill("pl-model", ids, stored(PREF_STORE + ".pelican")?.model || "gpt-6.3-astra");
   fill("siwc-model", probeModels, stored(PREF_STORE + ".siwc")?.model);
   updateModelPicker("inspection-model", ids);
   renderInspectionModelOptions();
@@ -354,6 +353,15 @@ function runBlocker(prefix, a) {
   if (credentialBusy(a)) return `${busyTest(a)}进行中，结束后才能开始新测试`;
   return pageBlocker(prefix);
 }
+// Pausing live traffic does not prevent an explicit single-account check.
+// Batch selection and inspection still exclude paused accounts.
+function singleRunBlocker(prefix, a) {
+  if (switching.has(a.id)) return "正在更新调度状态";
+  if (!a.disabled || !["", "fp-", "pl-"].includes(prefix)) return runBlocker(prefix, a);
+  if (a.unavailable) return "账户暂不可用：" + unavailableReason(a);
+  if (credentialBusy(a)) return busyTest(a) + "进行中";
+  return pageBlocker(prefix);
+}
 const runnable = (prefix, a) => !runBlocker(prefix, a);
 const selectedCredentials = (prefix, selection) => visibleCredentials(prefix).filter((a) => selection.has(a.id));
 const batchCredentials = (prefix, selection) => {
@@ -432,7 +440,11 @@ function bindCollectionActions({ type, scope, expanded, renderRows, run, showDet
     if (e.target.closest("label")) return;
     const action = (name) => e.target.closest(`[data-${type}-${name}]`)?.getAttribute(`data-${type}-${name}`);
     const runID = action("run");
-    if (runID) return run({ targets: targetsFor([runID]) });
+    if (runID) {
+      const account = credentials.find((item) => item.id === runID);
+      if (!account || singleRunBlocker(type + "-", account)) return;
+      return run({ targets: targetsFor([runID]) });
+    }
     const cancelID = action("cancel");
     if (cancelID) return update("/cancel", { method: "POST", body: { run_id: credentials.find((a) => a.id === cancelID)?.task?.id } }, "停止测试失败");
     const recordID = action("detail"), credentialID = action("credential");

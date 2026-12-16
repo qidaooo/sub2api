@@ -22,11 +22,13 @@ const candyPrompt = `不使用任何外部工具回答以下问题：
 圆形       7      9      8
 五角星形   7      6      4
 
+可以预先分别指定抽取多少颗圆形糖和多少颗五角星形糖。每种形状内不能挑选口味，且不放回。
 请把最终答案单独写在最后一行，格式为“最终答案：数字”，用阿拉伯数字，不加单位。
 `
 
 type candyResult struct {
 	Info
+	ReportedModel   string    `json:"reported_model,omitempty"`
 	Status          string    `json:"status"`
 	Skipped         bool      `json:"skipped,omitempty"`
 	Time            time.Time `json:"time"`
@@ -84,6 +86,7 @@ func evaluateCandy(auth credential, model, effort string, check func() error) (c
 		return r, false
 	}
 	r.Attempts = attempts
+	r.ReportedModel = out.ReportedModel
 	r.DurationMS = time.Since(started).Milliseconds()
 	r.InputTokens, r.OutputTokens, r.ReasoningTokens = out.InputTokens, out.OutputTokens, out.ReasoningTokens
 	if err != nil {

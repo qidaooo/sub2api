@@ -15,9 +15,11 @@ function fingerprintComparison(r) {
   const a = r?.attribution;
   if (!a || !["completed", "partial"].includes(r.status)) return { tone: "neutral", symbol: "chart", label: "" };
   if (a.decision === "not_model") return { tone: "warn", symbol: "circle-alert", label: "不像语言模型回答" };
+  if (r.model_in_bank === false) return { tone: "neutral", symbol: "chart", label: "未收录该模型，仅列出相近候选" };
+  if (r.status === "partial" || a.probability == null) return { tone: "neutral", symbol: "chart", label: "样本不足，仅供参考" };
   return fingerprintModelID(r.model) === fingerprintModelID(a.prediction)
-    ? { tone: "ok", symbol: "circle-check", label: "与测试模型一致" }
-    : { tone: "warn", symbol: "shuffle", label: "与测试模型不一致" };
+    ? { tone: "ok", symbol: "circle-check", label: "指纹最接近请求模型" }
+    : { tone: "warn", symbol: "shuffle", label: "指纹更接近其他模型" };
 }
 
 const FINGERPRINT_STATES = { failed: ["bad", "circle-x", "测试失败", "查看详情了解原因"], cancelled: ["neutral", "circle-pause", "测试已停止", ""] };
@@ -52,9 +54,13 @@ function showFingerprintDetail(r) {
   const samples = r.samples || [];
   const sampleEntries = samples.map((s, i) => `<details class="fingerprint-sample">
     <summary>${icon("chevron-right", "chev")}挑战 ${i + 1}<span class="meta">${s.parsed_numbers} / ${s.expected_count} 个数字${s.attempts > 1 ? ` · 重试 ${s.attempts - 1} 次` : ""}</span><span class="verdict ${s.accepted ? "ok" : "err"}">${s.accepted ? "有效" : "未计入"}</span></summary>
-    ${s.instructions ? fingerprintSamplePart("开发者指令", s.instructions) : ""}${fingerprintSamplePart("提示词", s.prompt)}${s.text ? fingerprintSamplePart("回答", s.text, true) : ""}${s.error ? `<p class="detail-warning">${esc(s.error)}</p>` : ""}
+    ${s.reported_model ? fingerprintSamplePart("接口返回的模型", s.reported_model, true) : ""}${s.instructions ? fingerprintSamplePart("开发者指令", s.instructions) : ""}${fingerprintSamplePart("提示词", s.prompt)}${s.text ? fingerprintSamplePart("回答", s.text, true) : ""}${s.error ? `<p class="detail-warning">${esc(s.error)}</p>` : ""}
   </details>`).join("");
-  $("fp-detail-body").innerHTML = `<p class="result-dialog-meta"><span class="mono">${esc(r.model)}</span> · ${esc(fmtTime(r.time))} · ${fmtSec(r.duration_ms)}${r.concurrency ? ` · 并发 ${esc(r.concurrency)}` : ""}</p>
+  const reports = [...new Set(samples.map(s => s.reported_model).filter(Boolean))];
+  const returned = reports.length ? reports.join(" · ") + (samples.some(s => !s.reported_model) ? "（部分未提供）" : "") : "未提供";
+  $("fp-detail-body").innerHTML = `<p class="result-dialog-meta">请求模型 <span class="mono">${esc(r.model)}</span> · ${esc(fmtTime(r.time))} · ${fmtSec(r.duration_ms)}${r.concurrency ? ` · 并发 ${esc(r.concurrency)}` : ""}</p>
+    <p class="detail-note">接口返回 <span class="mono">${esc(returned)}</span>${r.bank_built_at ? " · 参考库 " + esc(r.bank_built_at.slice(0, 10)) : ""}</p>
+    <p class="detail-note">指纹只比较参考库内的候选模型。接口返回的名称与指纹排名都不能单独证明实际路由。</p>
     ${r.attribution && r.status === "partial" ? '<p class="detail-note">部分结果</p>' : ""}
     ${r.attribution && ["completed", "partial"].includes(r.status) ? fingerprintResultHTML(r) : fpOutcome(r)}
     ${r.error ? `<p class="detail-note detail-warning">${esc(r.error)}</p>` : ""}
@@ -64,7 +70,7 @@ function showFingerprintDetail(r) {
 function renderFingerprintRow(a) {
   const history = a.fingerprints || [], last = history.at(-1), p = a.fingerprint_running;
   return credentialRow({ type: "fp", credential: a, selected: fpSelected.has(a.id), open: fpExpanded.has(a.id), selectable: runnable("fp-", a),
-    button: collectionButton("fp", a, p, "测试"), result: p ? collectionOutcome(p, p.total, true) : fpOutcome(last || {}), tested: !!(last || p),
+    button: collectionButton("fp", a, p, "测指纹"), result: p ? collectionOutcome(p, p.total, true) : fpOutcome(last || {}), tested: !!(last || p),
     meta: `<div class="fingerprint-test-model mono">${esc(p?.model || last?.model || "—")}</div>${listTime(!p && last?.time)}`,
     history: () => [...history].reverse().map((r) => historyEntry("fp", a.id, r, fpOutcome(r))).join("") });
 }
@@ -80,8 +86,9 @@ function runFingerprint(body) {
 }
 function initializeFingerprint() {
   const saved = stored(PREF_STORE + ".fingerprint") || {};
+  $("fp-bank-info").textContent = FP_CONFIG.bankBuiltAt ? `参考库 ${FP_CONFIG.bankBuiltAt.slice(0, 10)} · ${FP_CONFIG.bankSize} 个模型。` : "";
   $("fp-concurrency").max = FP_CONFIG.requests;
-  $("fp-concurrency").value = saved.concurrency || FP_CONFIG.requests;
+  $("fp-concurrency").value = saved.concurrency || 1;
   $("fp-concurrency").value = fpConcurrency();
   for (const id of ["fp-model", "fp-concurrency"]) $(id).addEventListener("input", fpSavePrefs);
   $("fp-model").addEventListener("change", () => { fpSavePrefs(); renderFingerprints(); });

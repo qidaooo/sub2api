@@ -23,6 +23,42 @@ func modelTestResponse(text string, status int) *http.Response {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(wire))}
 }
 
+func TestCodexEvalReportedModel(t *testing.T) {
+	previous := sender
+	t.Cleanup(func() { sender = previous })
+	auth := credential{ID: "8", Target: Target{AccountID: 8, GroupID: 2}, ctx: context.Background()}
+	for _, tc := range []struct{ first, last, want string }{
+		{"", "", ""},
+		{"first", "", "first"},
+		{"first", "last", "last"},
+		{"", "different", "different"},
+		{"", "invalid\\nline", ""},
+	} {
+		sender = func(_ context.Context, id int64, _ []byte, _ http.Header) (*http.Response, error) {
+			if id != 8 {
+				t.Fatal("wrong target")
+			}
+			first, last := "", ""
+			if tc.first != "" {
+				first = fmt.Sprintf(`"model":"%s",`, tc.first)
+			}
+			if tc.last != "" {
+				last = fmt.Sprintf(`"model":"%s",`, tc.last)
+			}
+			wire := fmt.Sprintf(`data: {"type":"response.created","response":{%s"status":"in_progress"}}
+
+data: {"type":"response.completed","response":{%s"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"21"}]}]}}
+
+`, first, last)
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(wire))}, nil
+		}
+		result, save := evaluateCandy(auth, "requested", "high", nil)
+		if !save || !result.OK || result.Model != "requested" || result.ReportedModel != tc.want {
+			t.Fatalf("wanted %q, got %+v", tc.want, result)
+		}
+	}
+}
+
 func TestCodexEvalRetries(t *testing.T) {
 	oldSender, oldDelay := sender, retryDelay
 	if retryDelay != 2*time.Second || modelAttempts != 3 {

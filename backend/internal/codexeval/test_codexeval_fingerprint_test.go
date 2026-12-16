@@ -70,6 +70,37 @@ func TestFingerprintUpstreamParity(t *testing.T) {
 	}
 }
 
+func TestFingerprintComparisonBoundaries(t *testing.T) {
+	p := .9
+	full := fingerprintResult{
+		recordMeta:  recordMeta{Status: "completed", Model: "gpt-6.3-astra"},
+		ModelInBank: true,
+		Attribution: &fingerprintAttribution{Prediction: "gpt-6.3-astra", Used: 3, Probability: &p},
+	}
+	if !full.canCompare() {
+		t.Fatal("a complete in-bank fingerprint must be comparable")
+	}
+	// An unrecognized model, missing data or a non-model sequence must
+	// not turn into a negative inspection verdict.
+	for _, mutate := range []func(*fingerprintResult){
+		func(r *fingerprintResult) { r.ModelInBank = false },
+		func(r *fingerprintResult) { r.Error = "upstream" },
+		func(r *fingerprintResult) { r.Status = "partial" },
+		func(r *fingerprintResult) { r.Attribution.Used = 2 },
+		func(r *fingerprintResult) { r.Attribution.Probability = nil },
+		func(r *fingerprintResult) { r.Attribution.Prediction = "" },
+		func(r *fingerprintResult) { r.Attribution.Decision = "not_model" },
+		func(r *fingerprintResult) { r.Attribution = nil },
+	} {
+		r, a := full, *full.Attribution
+		r.Attribution = &a
+		mutate(&r)
+		if r.canCompare() {
+			t.Fatalf("invalid comparison: %+v", r)
+		}
+	}
+}
+
 func TestFingerprintThreeLagAcceptance(t *testing.T) {
 	numbers := make([]int, 300)
 	pattern := []int{1, 81, 161, 241, 321, 1, 81, 161, 241, 321, 321}
@@ -174,7 +205,9 @@ func TestFingerprintRevisionAndPreparedReply(t *testing.T) {
 	if got := analyzeFingerprint([]fingerprintReply{reply}); got == nil || got.Used != 1 || got.Decision != "not_model" || got.Results != nil {
 		t.Fatalf("repeated numbers = %+v", got)
 	}
-	if len(detectorFile) != 5232052 || sharedDetector.BankBuiltAt != "2026-11-17T19:37:59.839365+00:00" {
-		t.Fatal("detector assets do not match v0.4.7")
+	if detectorRevision != "sha256:37c2117e6c96658a23affeb43fffe65504aef3ee50e29fc33c998e99c2e1fda7" ||
+		sharedDetector.BankBuiltAt != "2026-12-14T11:57:33.071Z" || len(sharedDetector.ModelIDs) != 83 ||
+		!slices.Contains(sharedDetector.ModelIDs, "gpt-6.3-astra") {
+		t.Fatal("detector assets do not match the calibrated 2026-12-14 bank")
 	}
 }

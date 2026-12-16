@@ -33,15 +33,6 @@ function candyHistory(a, r, i) {
   </div>`);
 }
 
-// Paused accounts can be checked explicitly without joining live traffic.
-function singleCandyBlocker(a) {
-  if (switching.has(a.id)) return "正在更新调度状态";
-  if (!a.disabled) return runBlocker("", a);
-  if (a.unavailable) return "账户暂不可用：" + unavailableReason(a);
-  if (credentialBusy(a)) return busyTest(a) + "进行中";
-  return pageBlocker("");
-}
-
 function renderCandyRow(a) {
   const results = a.results;
   const last = results[results.length - 1];
@@ -53,7 +44,7 @@ function renderCandyRow(a) {
     : `<span class="none">—</span>`;
   const marks = results.map((r, i) => `<button class="mark-hit" type="button" data-auth="${esc(a.id)}" data-i="${i}" aria-label="${esc(`${fmtTime(r.time)} ${modelName(r)} ${verdictLabel(r)}`)}">${icon(STATUS_ICONS[kind(r)], `mark ${kind(r)} ${scopeMatch(r) ? "" : "dim"}`)}</button>`).join("");
   const progress = a.running && `${a.running.done}/${a.running.total}`;
-  const blocker = singleCandyBlocker(a);
+  const blocker = singleRunBlocker("", a);
   const single = a.disabled ? 'data-tip="仅测试此账户，保持暂停调度"' : "";
   const button = progress
     ? `<button class="btn ghost" type="button" aria-label="测试中 ${progress}" data-tip disabled>${icon("loader-circle", "spin")}<span class="mono">${progress}</span></button>`
@@ -118,7 +109,7 @@ function bindCandyRows() {
     const btn = e.target.closest("[data-candy-run]");
     if (btn) {
       const account = credentials.find((item) => item.id === btn.dataset.candyRun);
-      if (!account || singleCandyBlocker(account)) return;
+      if (!account || singleRunBlocker("", account)) return;
       return runCandy({ targets: targetsFor([account.id]) });
     }
     const row = e.target.closest("[data-row]");

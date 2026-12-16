@@ -16,6 +16,7 @@ import (
 )
 
 type modelResponse struct {
+	ReportedModel   string
 	Answer          string
 	InputTokens     int64
 	OutputTokens    int64
@@ -62,6 +63,7 @@ func askCodex(ctx context.Context, auth credential, model, effort, instructions,
 		cancel()
 		err = requestErr
 		out.Answer = response.Answer
+		out.ReportedModel = response.ReportedModel
 		out.InputTokens += response.InputTokens
 		out.OutputTokens += response.OutputTokens
 		out.ReasoningTokens += response.ReasoningTokens
@@ -140,6 +142,10 @@ func executeResponse(ctx context.Context, auth credential, model string, body an
 // executeModel sends directly through the native administrator account sender and requires a completed text answer.
 func executeModel(ctx context.Context, auth credential, model string, body any, headers http.Header) (result modelResponse, status int, err error) {
 	out, status, err := executeResponse(ctx, auth, model, body, headers)
+	// This is the response metadata, never a fallback to the requested model.
+	if name := strings.TrimSpace(out.Model); validModelName(name, true) {
+		result.ReportedModel = name
+	}
 	result.InputTokens = out.Usage.InputTokens
 	result.OutputTokens = out.Usage.OutputTokens
 	result.ReasoningTokens = out.Usage.OutputTokensDetails.ReasoningTokens
@@ -183,6 +189,7 @@ type responseItem struct {
 }
 
 type responseBody struct {
+	Model  string          `json:"model"`
 	Status string          `json:"status"`
 	Error  json.RawMessage `json:"error"`
 	Output []responseItem  `json:"output"`
@@ -268,9 +275,15 @@ func readResponseStream(body io.Reader) (out responseBody, err error) {
 			}
 		}
 		var response struct {
+			Model string          `json:"model"`
 			Usage json.RawMessage `json:"usage"`
 		}
 		_ = json.Unmarshal(event.Response, &response)
+		// Some streams report the model only in response.created. A later
+		// explicit value supersedes it, including a different completed model.
+		if response.Model != "" {
+			out.Model = response.Model
+		}
 		updateUsage(response.Usage)
 		updateUsage(event.Usage)
 		switch event.Type {

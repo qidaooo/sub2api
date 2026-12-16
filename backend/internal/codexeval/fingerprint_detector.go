@@ -118,6 +118,7 @@ func analyzeFingerprint(replies []fingerprintReply) *fingerprintAttribution {
 	r.Sequence = sequenceShape(accepted)
 	if !r.Sequence.ModelLike {
 		r.Decision = "not_model"
+		r.PredictionName = "Not a model reply"
 		return r
 	}
 	ranking := d.rank(accepted)

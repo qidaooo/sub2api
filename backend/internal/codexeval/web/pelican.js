@@ -62,7 +62,7 @@ function renderPelicanRow(a) {
   const history = a.pelicans || [], last = history.at(-1);
   const button = a.pelican_running
     ? `<button class="btn ghost" type="button" data-tip="正在等待模型生成画面" disabled>${icon("loader-circle", "spin")}测试中</button>`
-    : collectionButton("pl", a, null, "测试");
+    : collectionButton("pl", a, null, "画鹈鹕");
   return credentialRow({
     type: "pl", credential: a, selected: plSelected.has(a.id), open: plExpanded.has(a.id), selectable: runnable("pl-", a), button,
     result: latestResult(last, (r) => plVerdict(r) + plVariantMeta(r)), tested: !!last, meta: last ? pelicanPreview(a.id, last) : `<span class="none">—</span>`,
@@ -93,7 +93,7 @@ function fitPelicanStage() {
 }
 
 function initializePelican() {
-  fillSelect("pl-effort", DEFAULT_EFFORTS, stored(PREF_STORE + ".pelican")?.effort, DEFAULT_EFFORT);
+  fillSelect("pl-effort", DEFAULT_EFFORTS, stored(PREF_STORE + ".pelican")?.effort, "high");
   fillSelect("pl-variant", PELICAN_VARIANTS.map((v) => [v.id, v.label]), stored(PREF_STORE + ".pelican")?.variant, "original");
   updatePelicanPrompt();
   const changeVariant = () => {

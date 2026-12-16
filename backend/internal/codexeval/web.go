@@ -64,7 +64,10 @@ var pelicanScript string
 var inspectionScript string
 
 var uiHTML = func() []byte {
-	config, _ := json.Marshal(map[string]any{"requests": fingerprintChallengeCount, "aliases": fingerprintAliases})
+	config, _ := json.Marshal(map[string]any{
+		"requests": fingerprintChallengeCount, "aliases": fingerprintAliases,
+		"bankBuiltAt": sharedDetector.BankBuiltAt, "bankSize": len(sharedDetector.ModelIDs),
+	})
 	fpScript := strings.Replace(fingerprintScript, `/*FINGERPRINT_CONFIG*/{}`, string(config), 1)
 	variants, _ := json.Marshal(pelicanVariants)
 	plScript := strings.Replace(pelicanScript, `/*PELICAN_VARIANTS*/[]`, string(variants), 1)

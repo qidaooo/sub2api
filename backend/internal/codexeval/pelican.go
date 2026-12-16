@@ -44,11 +44,12 @@ func findPelicanVariant(id string) (pelicanVariant, bool) {
 
 type pelicanResult struct {
 	recordMeta
-	Effort   string `json:"effort"`
-	Variant  string `json:"variant"`
-	Skipped  bool   `json:"skipped,omitempty"`
-	HTML     string `json:"html,omitempty"`
-	Attempts int    `json:"attempts,omitempty"`
+	ReportedModel string `json:"reported_model,omitempty"`
+	Effort        string `json:"effort"`
+	Variant       string `json:"variant"`
+	Skipped       bool   `json:"skipped,omitempty"`
+	HTML          string `json:"html,omitempty"`
+	Attempts      int    `json:"attempts,omitempty"`
 }
 
 // summary drops the HTML, which previews load per record.
@@ -80,6 +81,7 @@ func evaluatePelican(auth credential, model, effort string, variant pelicanVaria
 		return err
 	}, nil)
 	r.Attempts = attempts
+	r.ReportedModel = out.ReportedModel
 	r.DurationMS = time.Since(now).Milliseconds()
 	r.InputTokens, r.OutputTokens, r.ReasoningTokens = out.InputTokens, out.OutputTokens, out.ReasoningTokens
 	if err != nil {

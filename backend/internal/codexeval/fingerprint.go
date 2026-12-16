@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -74,20 +75,30 @@ func FingerprintModelID(model string) string {
 
 type fingerprintSample struct {
 	fingerprintChallenge
-	Attempts int    `json:"attempts,omitempty"`
-	Text     string `json:"text,omitempty"`
-	Error    string `json:"error,omitempty"`
-	Parsed   int    `json:"parsed_numbers"`
-	Valid    bool   `json:"accepted"`
+	ReportedModel string `json:"reported_model,omitempty"`
+	Attempts      int    `json:"attempts,omitempty"`
+	Text          string `json:"text,omitempty"`
+	Error         string `json:"error,omitempty"`
+	Parsed        int    `json:"parsed_numbers"`
+	Valid         bool   `json:"accepted"`
 }
 
 // fingerprintResult stores one completed, partial, failed, or cancelled challenge run.
 type fingerprintResult struct {
 	recordMeta
+	BankBuiltAt      string                  `json:"bank_built_at,omitempty"`
+	ModelInBank      bool                    `json:"model_in_bank"`
 	DetectorRevision string                  `json:"detector_revision"`
 	Concurrency      int                     `json:"concurrency,omitempty"`
 	Samples          []fingerprintSample     `json:"samples"`
 	Attribution      *fingerprintAttribution `json:"attribution,omitempty"`
+}
+
+func (r fingerprintResult) canCompare() bool {
+	a := r.Attribution
+	return r.Status == "completed" && r.Error == "" && r.ModelInBank && a != nil &&
+		a.Used == fingerprintChallengeCount && a.Probability != nil && a.Prediction != "" &&
+		a.Decision != "not_model"
 }
 
 // summary drops the samples and rankings that only the detail dialog shows.
@@ -120,6 +131,8 @@ func runFingerprint(ctx context.Context, auth credential, model string, p *finge
 	stopped := false
 	r := fingerprintResult{recordMeta: recordMeta{Info: auth.info(), ID: fmt.Sprint(started.UnixNano()), Time: started.UTC(), Model: model}, DetectorRevision: detectorRevision, Concurrency: p.Concurrency}
 	r.Status = "completed"
+	r.BankBuiltAt = sharedDetector.BankBuiltAt
+	r.ModelInBank = slices.Contains(sharedDetector.ModelIDs, FingerprintModelID(model))
 	defer func() {
 		if ctx.Err() != nil && done < fingerprintTarget {
 			r.Status = "cancelled"
@@ -224,7 +237,7 @@ func collectFingerprintSample(ctx context.Context, auth credential, model string
 		}
 		return nil
 	}, check)
-	sample := fingerprintSample{fingerprintChallenge: challenge, Attempts: attempts, Text: reply.Text, Parsed: reply.Count(), Valid: reply.Valid()}
+	sample := fingerprintSample{fingerprintChallenge: challenge, ReportedModel: out.ReportedModel, Attempts: attempts, Text: reply.Text, Parsed: reply.Count(), Valid: reply.Valid()}
 	if err != nil {
 		sample.Error = truncate(err.Error(), 500)
 	}

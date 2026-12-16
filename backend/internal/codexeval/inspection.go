@@ -707,8 +707,13 @@ func (i *inspector) testPhase(ctx context.Context, s InspectionSettings, account
 					}
 				}
 				mu.Unlock()
-				valid := len(results) == 1 && results[0].Attribution != nil && (results[0].Status == "completed" || results[0].Status == "partial") && results[0].Error == ""
+				// A closed-bank comparison has no verdict for absent models,
+				// incomplete samples, or a non-model number sequence.
+				valid := len(results) == 1 && results[0].canCompare()
 				errorText := "指纹归因结果不完整"
+				if len(results) == 1 && !results[0].ModelInBank {
+					errorText = "参考库未收录该模型，本次不参与调整"
+				}
 				if len(results) > 0 && results[0].Error != "" {
 					errorText = results[0].Error
 				}

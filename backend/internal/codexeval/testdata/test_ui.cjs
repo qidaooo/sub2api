@@ -142,7 +142,7 @@ function groupFixture() {
       attribution: { decision: "partial", prediction: "gpt-6-astra", prediction_name: "GPT-6 Astra", probability: null, family_prediction_name: "GPT", used_outputs: 2,
         results: [{ display_name: "GPT-6 Astra", score: 1.2, probability: null }] },
       samples: [{ prompt: "fixture prompt", expected_count: 300, parsed_numbers: 200, attempts: 2, accepted: true, text: "fixture output" }] };
-    assert.ok(detector.h.fpOutcome(record).includes("与测试模型一致"));
+    assert.ok(detector.h.fpOutcome(record).includes("样本不足，仅供参考"));
     detector.h.showFingerprintDetail(record);
     assert.ok(detector.$("fp-detail-body").textContent.includes("—"));
     assert.ok(detector.$("fp-detail-body").textContent.includes("重试 1 次"));
@@ -155,6 +155,16 @@ function groupFixture() {
       used_outputs: 3, results: [{ display_name: "GPT-6 Astra", probability: 0.875 }] } };
     assert.match(detector.h.fpOutcome(completed), /fingerprint-prediction/);
     assert.match(detector.h.fpOutcome(completed), /fingerprint-probability mono">87.5%/);
+    assert.match(detector.h.fpOutcome(completed), /指纹最接近请求模型/);
+    assert.match(detector.h.fpOutcome({ ...completed, model: "gpt-6.3-astra" }), /指纹更接近其他模型/);
+    assert.match(detector.h.fpOutcome({ ...completed, model_in_bank: false }), /未收录该模型/);
+    detector.h.showFingerprintDetail({
+      ...completed, bank_built_at: "2026-12-14T11:57:33.071Z",
+      samples: [{ ...record.samples[0], reported_model: "gpt-6.3-astra" }, { ...record.samples[0], reported_model: "<b>other</b>" }]
+    });
+    assert.match(body.textContent, /接口返回 gpt-6.3-astra · <b>other<\/b>/);
+    assert.match(body.textContent, /参考库 2026-12-14/);
+    assert.equal(body.querySelector(".detail-note b"), null);
     detector.h.showFingerprintDetail(completed);
     assert.equal(body.querySelector(".fingerprint-bar > span").style.width, "87.5%");
     assert.match(body.querySelector(".fingerprint-summary").textContent, /87.5%/);
@@ -699,6 +709,21 @@ function groupFixture() {
     assert.equal(submissions.at(-1).type, "candy");
     assert.deepEqual([...submissions.at(-1).targets].map((t) => [t.group_id, t.account_id]), [[202, 55]]);
     assert.equal(pausedRow.querySelector("[data-enable]").checked, false);
+    for (const [type, kind, label] of [["fp", "fingerprint", "测指纹"], ["pl", "pelican", "画鹈鹕"]]) {
+      const rows = ctx.$(type + "-rows");
+      const paused = rows.querySelector('[data-row="55"]');
+      const run = paused.querySelector(`[data-${type}-run]`);
+      assert.equal(run.disabled, false);
+      assert.ok(run.textContent.includes(label));
+      assert.match(run.dataset.tip, /保持暂停/);
+      assert.equal(paused.querySelector(`[data-${type}-select]`).disabled, true);
+      run.click();
+      assert.equal(submissions.at(-1).type, kind);
+      assert.deepEqual([...submissions.at(-1).targets].map((t) => [t.group_id, t.account_id]), [[202, 55]]);
+      assert.equal(paused.querySelector("[data-enable]").checked, false);
+      assert.equal(rows.querySelector(`[data-${type}-run="66"]`).disabled, true);
+      assert.equal(rows.querySelector(`[data-${type}-run="77"]`).disabled, true);
+    }
     assert.equal(ctx.$("rows").querySelector('[data-candy-run="66"]').disabled, true);
     assert.equal(ctx.$("rows").querySelector('[data-row="77"] > button').disabled, true);
   } finally { ctx.close(); }
