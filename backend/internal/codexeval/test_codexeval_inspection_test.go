@@ -270,6 +270,10 @@ func TestCodexInspectionCancelAndSchedule(t *testing.T) {
 	if err := i.start(); err == nil {
 		t.Fatal("overlapping run accepted")
 	}
+	manual, err := Start(context.Background(), StartRequest{Type: "pelican", Model: "fixture", Targets: []Target{{101, a.AccountID}}})
+	if err != nil || len(manual.Busy) != 1 {
+		t.Fatalf("manual test overlapped inspection: %+v %v", manual, err)
+	}
 	s.Enabled = false
 	i.configure(s)
 	if !i.snapshot().Running {

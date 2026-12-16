@@ -54,16 +54,31 @@ var (
 	mu      sync.Mutex
 	sender  Sender
 	resolve Resolver
-	active  = map[string]*run{}
+	active  = map[int64]map[string]*run{} // account ID -> test type -> run, guarded by mu
 )
 
 type run struct {
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	Target   Target `json:"target"`
-	Status   string `json:"status"`
-	Progress any    `json:"progress"`
-	cancel   context.CancelFunc
+	ID        string `json:"id"`
+	Type      string `json:"type"`
+	Target    Target `json:"target"`
+	Status    string `json:"status"`
+	Progress  any    `json:"progress"`
+	Exclusive bool   `json:"exclusive,omitempty"`
+	cancel    context.CancelFunc
+}
+
+// Inspections and SIWC require an idle account. Manual quality tests reserve
+// only their own type, including when the account belongs to several groups.
+func conflicts(tasks map[string]*run, kind string, exclusive bool) bool {
+	if tasks[kind] != nil || (exclusive && len(tasks) > 0) {
+		return true
+	}
+	for _, task := range tasks {
+		if task.Exclusive {
+			return true
+		}
+	}
+	return false
 }
 
 func Initialize(dataDir string, send Sender, lookup Resolver) {
@@ -152,7 +167,9 @@ func start(ctx context.Context, req StartRequest, inspection bool, check func(co
 		}
 		id := strconv.FormatInt(target.AccountID, 10)
 		mu.Lock()
-		if active[id] != nil {
+		tasks := active[target.AccountID]
+		exclusive := inspection || req.Type == "siwc"
+		if conflicts(tasks, req.Type, exclusive) {
 			summary.Busy = append(summary.Busy, target)
 			mu.Unlock()
 			continue
@@ -163,9 +180,13 @@ func start(ctx context.Context, req StartRequest, inspection bool, check func(co
 		}
 		runCtx, cancel := context.WithCancel(parent)
 		a := credential{id, target, name, uuidV7().String(), runCtx}
-		r := &run{ID: a.runID, Type: req.Type, Target: target, Status: "running"}
+		r := &run{ID: a.runID, Type: req.Type, Target: target, Status: "running", Exclusive: exclusive}
 		r.cancel = cancel
-		active[id] = r
+		if tasks == nil {
+			tasks = make(map[string]*run)
+			active[target.AccountID] = tasks
+		}
+		tasks[req.Type] = r
 		switch req.Type {
 		case "candy":
 			candyRunning[id] = &candyProgress{Total: req.Runs}
@@ -186,7 +207,15 @@ func start(ctx context.Context, req StartRequest, inspection bool, check func(co
 		fpProgress := fingerprintRunning[id]
 		mu.Unlock()
 		go func() {
-			defer func() { cancel(); mu.Lock(); delete(active, id); mu.Unlock() }()
+			defer func() {
+				cancel()
+				mu.Lock()
+				defer mu.Unlock()
+				delete(tasks, req.Type)
+				if len(tasks) == 0 {
+					delete(active, target.AccountID)
+				}
+			}()
 			var beforeSend func() error
 			if check != nil {
 				beforeSend = func() error { return check(runCtx, target.AccountID) }
@@ -208,11 +237,13 @@ func start(ctx context.Context, req StartRequest, inspection bool, check func(co
 func Cancel(id string) bool {
 	mu.Lock()
 	defer mu.Unlock()
-	for _, r := range active {
-		if r.ID == id {
-			r.Status = "cancelling"
-			r.cancel()
-			return true
+	for _, tasks := range active {
+		for _, r := range tasks {
+			if r.ID == id {
+				r.Status = "cancelling"
+				r.cancel()
+				return true
+			}
 		}
 	}
 	return false
@@ -221,8 +252,10 @@ func State() ([]byte, error) {
 	mu.Lock()
 	defer mu.Unlock()
 	runs := make([]*run, 0, len(active))
-	for _, r := range active {
-		runs = append(runs, r)
+	for _, tasks := range active {
+		for _, r := range tasks {
+			runs = append(runs, r)
+		}
 	}
 	fp := map[string][]fingerprintResult{}
 	pl := map[string][]pelicanResult{}

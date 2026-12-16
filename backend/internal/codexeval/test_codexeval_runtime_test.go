@@ -173,48 +173,55 @@ func TestCodexEvalRuntime(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("sender not started")
 	}
-	busy, err := Start(context.Background(), StartRequest{Type: "pelican", Targets: []Target{{1, 7}}, Model: "fixture"})
-	if err != nil || len(busy.Busy) != 1 {
-		t.Fatalf("cross-type busy failed: %+v %v", busy, err)
+	candyID := summary.Started[0].ID
+	startAndWaitForSender := func(kind string) string {
+		t.Helper()
+		req := StartRequest{Type: kind, Targets: []Target{{2, 7}}, Model: "fixture", Concurrency: 1}
+		if kind == "pelican" {
+			req.Variant = "all-in-one"
+		}
+		out, err := Start(context.Background(), req)
+		if err != nil || len(out.Started) != 1 {
+			t.Fatalf("%s was blocked: %+v %v", kind, out, err)
+		}
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatalf("%s sender not started", kind)
+		}
+		return out.Started[0].ID
 	}
-	if !Cancel(summary.Started[0].ID) {
-		t.Fatal("cancel not accepted")
+	pelicanID := startAndWaitForSender("pelican")
+	fpID := startAndWaitForSender("fingerprint")
+	for _, kind := range []string{"candy", "pelican", "fingerprint", "siwc"} {
+		busy, err := Start(context.Background(), StartRequest{Type: kind, Targets: []Target{{1, 7}}, Model: "fixture"})
+		if err != nil || len(busy.Busy) != 1 || len(busy.Started) != 0 {
+			t.Fatalf("cross-group conflict %s: %+v %v", kind, busy, err)
+		}
 	}
-	waitIdle(t)
-	mu.Lock()
-	last := candyResults["7"][len(candyResults["7"])-1]
-	mu.Unlock()
-	if last.Status != "cancelled" || last.OK {
-		t.Fatalf("cancel saved as success: %+v", last)
+	stateJSON, err := State()
+	var snapshot struct{ Active []run }
+	if err != nil || json.Unmarshal(stateJSON, &snapshot) != nil || len(snapshot.Active) != 3 {
+		t.Fatalf("expected three active tests: %+v %v", snapshot.Active, err)
 	}
-	summary, err = Start(context.Background(), StartRequest{Type: "fingerprint", Targets: []Target{{2, 7}}, Model: "fixture", Concurrency: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("fingerprint sender not started")
-	}
-	if !Cancel(summary.Started[0].ID) {
+	if !Cancel(fpID) {
 		t.Fatal("fingerprint cancel not accepted")
 	}
+	mu.Lock()
+	othersRunning := active[7]["candy"].Status == "running" && active[7]["pelican"].Status == "running"
+	mu.Unlock()
+	if !othersRunning || !Cancel(candyID) || !Cancel(pelicanID) {
+		t.Fatal("cancelling fingerprint interfered with other runs")
+	}
 	waitIdle(t)
-	if latest := fingerprintResults["7"][1]; latest.Status != "cancelled" || len(latest.Samples) != 1 {
+	last := candyResults["7"][len(candyResults["7"])-1]
+	if last.RunID != candyID || last.Status != "cancelled" || last.OK {
+		t.Fatalf("cancel saved as success: %+v", last)
+	}
+	if latest := fingerprintResults["7"][1]; latest.RunID != fpID || latest.Status != "cancelled" || len(latest.Samples) != 1 {
 		t.Fatalf("fingerprint cancellation: %+v", latest)
 	}
-	summary, err = Start(context.Background(), StartRequest{Type: "pelican", Targets: []Target{{1, 7}}, Model: "fixture", Variant: "all-in-one"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("Pelican sender not started")
-	}
-	Cancel(summary.Started[0].ID)
-	waitIdle(t)
-	if latest := pelicanResults["7"][2]; latest.Status != "cancelled" || latest.Variant != "all-in-one" {
+	if latest := pelicanResults["7"][2]; latest.RunID != pelicanID || latest.Status != "cancelled" || latest.Variant != "all-in-one" {
 		t.Fatalf("Pelican cancellation: %+v", latest)
 	}
 	// Exercise the same original atomic history path, including failed clear rollback.

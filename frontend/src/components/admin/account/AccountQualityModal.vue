@@ -54,7 +54,7 @@ import Icon from '@/components/icons/Icon.vue'
 import type { AccountListItem } from '@/types'
 
 type Target = { account_id: number; group_id: number }
-type Task = { id: string; target: Target }
+type Task = { id: string; target: Target; type: string; exclusive?: boolean }
 type Result = Target & {
   run_id: string
   status: string
@@ -103,7 +103,8 @@ async function refresh() {
     const { data } = await apiClient.get<State>('/admin/codex-eval/state', { signal: controller.signal })
     if (controller.signal.aborted) return
     if (data.storage_error) throw new Error('history')
-    const active = data.active.some(task => task.target.account_id === target.account_id)
+    const active = data.active.some(task => task.target.account_id === target.account_id &&
+      (task.type === 'candy' || task.type === 'siwc' || task.exclusive))
     const rows = (data.candy[target.account_id] || []).filter(row => row.account_id === target.account_id)
     result.value = runID.value
       ? rows.find(row => row.run_id === runID.value && row.group_id === target.group_id)

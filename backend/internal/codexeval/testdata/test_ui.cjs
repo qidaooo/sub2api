@@ -696,7 +696,7 @@ function groupFixture() {
     ctx.h.render();
     for (const prefix of prefixes) {
       assert.deepEqual(ids(prefix), [22, 33, 55, 66, 77]);
-      assert.deepEqual([...ctx.h.batchCredentials(prefix, new Set())].map((a) => Number(a.id)).sort((a, b) => a - b), [22, 33]);
+      assert.deepEqual([...ctx.h.batchCredentials(prefix, new Set())].map((a) => Number(a.id)).sort((a, b) => a - b), prefix ? [22, 33, 77] : [22, 33]);
     }
     const pausedRow = ctx.$("rows").querySelector('[data-row="55"]');
     assert.equal(pausedRow.querySelector(".account-id").textContent, "#55");
@@ -722,10 +722,33 @@ function groupFixture() {
       assert.deepEqual([...submissions.at(-1).targets].map((t) => [t.group_id, t.account_id]), [[202, 55]]);
       assert.equal(paused.querySelector("[data-enable]").checked, false);
       assert.equal(rows.querySelector(`[data-${type}-run="66"]`).disabled, true);
-      assert.equal(rows.querySelector(`[data-${type}-run="77"]`).disabled, true);
+      assert.equal(rows.querySelector(`[data-${type}-run="77"]`).disabled, false);
     }
     assert.equal(ctx.$("rows").querySelector('[data-candy-run="66"]').disabled, true);
     assert.equal(ctx.$("rows").querySelector('[data-row="77"] > button').disabled, true);
+    const target = { account_id: 55, group_id: 202 };
+    fixture.data.active.push(
+      { id: "draw", type: "pelican", target },
+      { id: "solve", type: "candy", target, progress: { done: 1, total: 3 } },
+      { id: "detect", type: "fingerprint", target, progress: { done: 0, total: 3, model: "fixture" } },
+      { id: "elsewhere", type: "pelican", target: { account_id: 33, group_id: 101 } },
+      { id: "inspect", type: "fingerprint", target: { account_id: 22, group_id: 202 }, exclusive: true, progress: { done: 0, total: 3 } }
+    );
+    ctx.h.setCredentials(fixture.data);
+    ctx.h.render();
+    assert.match(ctx.$("rows").querySelector('[data-row="55"]').textContent, /1\/3/);
+    assert.match(ctx.$("pl-rows").querySelector('[data-row="55"]').textContent, /测试中/);
+    assert.equal(ctx.$("pl-rows").querySelector('[data-pl-run="33"]').disabled, true);
+    assert.equal(ctx.$("rows").querySelector('[data-candy-run="33"]').disabled, false);
+    assert.equal(ctx.$("pl-rows").querySelector('[data-pl-run="22"]').disabled, true);
+    assert.equal(ctx.$("rows").querySelector('[data-enable="55"]').disabled, true);
+    ctx.$("fp-rows").querySelector('[data-fp-cancel="55"]').click();
+    assert.equal(submissions.at(-1).run_id, "detect");
+    fixture.data.active = fixture.data.active.filter((task) => task.id !== "detect");
+    ctx.h.setCredentials(fixture.data);
+    ctx.h.render();
+    assert.equal(ctx.$("fp-rows").querySelector('[data-fp-run="55"]').disabled, false);
+    assert.equal(ctx.$("rows").querySelector('[data-enable="55"]').disabled, true);
   } finally { ctx.close(); }
 
   ctx = harness();

@@ -160,16 +160,16 @@ function stopPolling() {
 function stateCredentials(data) {
  return accountList.filter((account) => accountInGroup(account)).map((account) => {
   const id = String(account.id);
-  const task = data.active.find((run) => run.target.account_id === account.id);
+  const tasks = data.active.filter((run) => run.target.account_id === account.id);
   const restrictions = accountRestrictions(account);
   const a = { ...account, id, account_id: account.id, disabled: account.schedulable === false,
    autoInspectionEnabled: inspectionSwitching.has(id) ? inspectionSwitching.get(id) : account.extra?.codex_eval_inspection_enabled !== false,
    unavailable: restrictions.length > 0, restrictions,
    plan_type: account.credentials?.plan_type || account.parent_plan_type || "",
    results: data.candy?.[id] || [], fingerprints: data.fingerprint?.[id] || [],
-   pelicans: data.pelican?.[id] || [], siwc: data.siwc?.[id] || [], task,
-   task_in_scope: task?.target.group_id === selectedGroup };
-  if (task && a.task_in_scope) {
+   pelicans: data.pelican?.[id] || [], siwc: data.siwc?.[id] || [], tasks };
+  for (const task of tasks) {
+   if (task.target.group_id !== selectedGroup) continue;
    if (task.type === "candy") a.running = task.progress;
    if (task.type === "fingerprint") a.fingerprint_running = { ...task.progress, phase: task.status === "cancelling" ? "cancelling" : task.progress.phase };
    if (task.type === "pelican") a.pelican_running = true;
@@ -340,17 +340,24 @@ function switchTab(name, { loadSettings = true } = {}) {
   if (name === "settings" && loadSettings) loadInspectionSettings();
   store(PREF_STORE + ".tab", name);
 }
-const BUSY_TESTS = [["running", "糖果测试"], ["fingerprint_running", "指纹测试"], ["pelican_running", "鹈鹕测试"], ["siwc_running", "SIWC 检测"]];
-const busyTest = (a) => a.task && !(a.task_in_scope ?? a.task.target.group_id === selectedGroup) ? ({ candy: "糖果测试", fingerprint: "指纹测试", pelican: "鹈鹕测试", siwc: "SIWC 检测" }[a.task.type] + "（其他分组）") : BUSY_TESTS.find(([field]) => a[field])?.[1] || "";
-const credentialBusy = (a) => !!busyTest(a);
+const TEST_TYPES = { "": "candy", "fp-": "fingerprint", "pl-": "pelican", "siwc-": "siwc" };
+const TEST_LABELS = { candy: "糖果测试", fingerprint: "指纹测试", pelican: "鹈鹕测试", siwc: "SIWC 检测" };
+const credentialBusy = (a) => !!a.tasks?.length;
+function busyTest(a, prefix) {
+  const kind = TEST_TYPES[prefix];
+  const task = a.tasks?.find((t) => !kind || kind === "siwc" || t.exclusive || t.type === "siwc" || t.type === kind);
+  if (!task) return "";
+  return TEST_LABELS[task.type] + (task.target.group_id === selectedGroup ? "" : "（其他分组）");
+}
 const usableCredential = (a, prefix = "") => !a.disabled && (!a.unavailable || (prefix === "siwc-" && !accountRestrictions(a, prefix).length));
-const availableCredential = (a, prefix = "") => usableCredential(a, prefix) && !credentialBusy(a);
+const availableCredential = (a, prefix = "") => usableCredential(a, prefix) && !busyTest(a, prefix);
 // Why a test cannot start, shown on its disabled button; empty when it can.
 const pageBlocker = (prefix) => !selectedGroup ? "没有可用分组" : catalogBlocker() || (!$(prefix + "model").value.trim() ? "请输入模型名称" : pending ? "正在处理上一个操作，请稍候" : "");
 function runBlocker(prefix, a) {
   if (a.disabled) return "账户已停用，启用后才能测试";
   if (!usableCredential(a, prefix)) return "账户暂不可用：" + unavailableReason(a);
-  if (credentialBusy(a)) return `${busyTest(a)}进行中，结束后才能开始新测试`;
+  const busy = busyTest(a, prefix);
+  if (busy) return `${busy}进行中，结束后才能开始新测试`;
   return pageBlocker(prefix);
 }
 // Pausing live traffic does not prevent an explicit single-account check.
@@ -359,7 +366,8 @@ function singleRunBlocker(prefix, a) {
   if (switching.has(a.id)) return "正在更新调度状态";
   if (!a.disabled || !["", "fp-", "pl-"].includes(prefix)) return runBlocker(prefix, a);
   if (a.unavailable) return "账户暂不可用：" + unavailableReason(a);
-  if (credentialBusy(a)) return busyTest(a) + "进行中";
+  const busy = busyTest(a, prefix);
+  if (busy) return busy + "进行中";
   return pageBlocker(prefix);
 }
 const runnable = (prefix, a) => !runBlocker(prefix, a);
@@ -446,7 +454,12 @@ function bindCollectionActions({ type, scope, expanded, renderRows, run, showDet
       return run({ targets: targetsFor([runID]) });
     }
     const cancelID = action("cancel");
-    if (cancelID) return update("/cancel", { method: "POST", body: { run_id: credentials.find((a) => a.id === cancelID)?.task?.id } }, "停止测试失败");
+    if (cancelID) {
+      const account = credentials.find((a) => a.id === cancelID);
+      const task = account?.tasks.find((t) => t.type === scope && t.target.group_id === selectedGroup);
+      if (task) return update("/cancel", { method: "POST", body: { run_id: task.id } }, "停止测试失败");
+      return;
+    }
     const recordID = action("detail"), credentialID = action("credential");
     if (recordID && credentialID) return openResultDetail(type, scope, credentialID, recordID, showDetail);
     const toggleID = e.target.closest("[data-row]")?.dataset.row;

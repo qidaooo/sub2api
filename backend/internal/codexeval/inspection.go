@@ -438,7 +438,7 @@ func (i *inspector) run(ctx context.Context, s InspectionSettings, done chan str
 			continue
 		}
 		mu.Lock()
-		busy := active[strconv.FormatInt(a.AccountID, 10)] != nil
+		busy := len(active[a.AccountID]) > 0
 		mu.Unlock()
 		if busy {
 			continue
@@ -599,7 +599,7 @@ func (i *inspector) applyAccount(ctx context.Context, s InspectionSettings, n in
 		err = fmt.Errorf("账户状态或优先级已改变")
 	}
 	mu.Lock()
-	busy := active[strconv.FormatInt(a.AccountID, 10)] != nil
+	busy := len(active[a.AccountID]) > 0
 	mu.Unlock()
 	if err == nil && busy {
 		err = fmt.Errorf("账户正在测试")
@@ -773,7 +773,7 @@ func (i *inspector) testPhase(ctx context.Context, s InspectionSettings, account
 			finished := map[int64]string{}
 			mu.Lock()
 			for id, runID := range tracked {
-				if r := active[strconv.FormatInt(id, 10)]; r == nil || r.ID != runID {
+				if r := active[id][testType]; r == nil || r.ID != runID {
 					finished[id] = runID
 				}
 			}
@@ -799,7 +799,7 @@ func (i *inspector) testPhase(ctx context.Context, s InspectionSettings, account
 					busy = false
 					mu.Lock()
 					for id, runID := range tracked {
-						if r := active[strconv.FormatInt(id, 10)]; r != nil && r.ID == runID {
+						if r := active[id][testType]; r != nil && r.ID == runID {
 							busy = true
 						}
 					}
