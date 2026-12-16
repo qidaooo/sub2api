@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/internal/codexeval"
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	"github.com/Wei-Shaw/sub2api/internal/handler/admin"
@@ -603,6 +604,10 @@ func provideAppLifecycle(
 	}
 
 	backgroundSteps := []cleanupStep{
+		{"CodexEvalInspection", func() error {
+			codexeval.StopInspection()
+			return nil
+		}},
 		{"OpenAIQuotaAutoResetService", func() error {
 			if openAIAutoReset != nil {
 				openAIAutoReset.Stop()
