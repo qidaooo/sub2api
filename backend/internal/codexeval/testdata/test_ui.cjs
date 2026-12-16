@@ -688,6 +688,19 @@ function groupFixture() {
       assert.deepEqual(ids(prefix), [22, 33, 55, 66, 77]);
       assert.deepEqual([...ctx.h.batchCredentials(prefix, new Set())].map((a) => Number(a.id)).sort((a, b) => a - b), [22, 33]);
     }
+    const pausedRow = ctx.$("rows").querySelector('[data-row="55"]');
+    assert.equal(pausedRow.querySelector(".account-id").textContent, "#55");
+    assert.equal(pausedRow.querySelector("[data-candy-select]").disabled, true);
+    assert.equal(pausedRow.querySelector("[data-enable]").checked, false);
+    const pausedRun = pausedRow.querySelector("[data-candy-run]");
+    assert.equal(pausedRun.disabled, false);
+    assert.match(pausedRun.textContent, /单测/);
+    pausedRun.click();
+    assert.equal(submissions.at(-1).type, "candy");
+    assert.deepEqual([...submissions.at(-1).targets].map((t) => [t.group_id, t.account_id]), [[202, 55]]);
+    assert.equal(pausedRow.querySelector("[data-enable]").checked, false);
+    assert.equal(ctx.$("rows").querySelector('[data-candy-run="66"]').disabled, true);
+    assert.equal(ctx.$("rows").querySelector('[data-row="77"] > button').disabled, true);
   } finally { ctx.close(); }
 
   ctx = harness();

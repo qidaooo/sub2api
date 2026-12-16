@@ -33,6 +33,15 @@ function candyHistory(a, r, i) {
   </div>`);
 }
 
+// Paused accounts can be checked explicitly without joining live traffic.
+function singleCandyBlocker(a) {
+  if (switching.has(a.id)) return "正在更新调度状态";
+  if (!a.disabled) return runBlocker("", a);
+  if (a.unavailable) return "账户暂不可用：" + unavailableReason(a);
+  if (credentialBusy(a)) return busyTest(a) + "进行中";
+  return pageBlocker("");
+}
+
 function renderCandyRow(a) {
   const results = a.results;
   const last = results[results.length - 1];
@@ -44,13 +53,14 @@ function renderCandyRow(a) {
     : `<span class="none">—</span>`;
   const marks = results.map((r, i) => `<button class="mark-hit" type="button" data-auth="${esc(a.id)}" data-i="${i}" aria-label="${esc(`${fmtTime(r.time)} ${modelName(r)} ${verdictLabel(r)}`)}">${icon(STATUS_ICONS[kind(r)], `mark ${kind(r)} ${scopeMatch(r) ? "" : "dim"}`)}</button>`).join("");
   const progress = a.running && `${a.running.done}/${a.running.total}`;
-  const blocker = runBlocker("", a);
+  const blocker = singleCandyBlocker(a);
+  const single = a.disabled ? 'data-tip="仅测试此账户，保持暂停调度"' : "";
   const button = progress
     ? `<button class="btn ghost" type="button" aria-label="测试中 ${progress}" data-tip disabled>${icon("loader-circle", "spin")}<span class="mono">${progress}</span></button>`
-    : `<button class="btn" type="button" data-candy-run="${esc(a.id)}" ${disabledFor(blocker)}>${icon("play")}测试</button>`;
+    : `<button class="btn" type="button" data-candy-run="${esc(a.id)}" ${disabledFor(blocker) || single}>${icon("play")}${a.disabled ? "单测" : "测试"}</button>`;
 
   return credentialRow({
-    type: "candy", credential: a, selected: candySelected.has(a.id), open: candyExpanded.has(a.id), selectable: !blocker, button,
+    type: "candy", credential: a, selected: candySelected.has(a.id), open: candyExpanded.has(a.id), selectable: !a.disabled && !blocker, button,
     result: latestResult(last, verdict), meta: `<div class="rate">${rate}</div><div class="marks">${marks}</div>`, tested: results.length > 0,
     history: () => [...results].reverse().map((r, i) => candyHistory(a, r, i)).join(""),
   });
@@ -106,7 +116,11 @@ function bindCandyRows() {
       return;
     }
     const btn = e.target.closest("[data-candy-run]");
-    if (btn) return runCandy({ targets: targetsFor([btn.dataset.candyRun]) });
+    if (btn) {
+      const account = credentials.find((item) => item.id === btn.dataset.candyRun);
+      if (!account || singleCandyBlocker(account)) return;
+      return runCandy({ targets: targetsFor([account.id]) });
+    }
     const row = e.target.closest("[data-row]");
     if (!row) return;
     const id = row.dataset.row;
