@@ -71,7 +71,7 @@ jobs:
           version="${latest#v}-seoul.${patch:0:8}"
           tag="seoul-v${version}"
           skip=false
-          if gh release view "$tag" >/dev/null 2>&1; then skip=true; echo "$tag 已发布，跳过"; fi
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then skip=true; echo "$tag 已发布，跳过"; fi
           {
             echo "patch=$patch"; echo "sha=$sha"; echo "upstream=$latest"; echo "base=$base"
             echo "version=$version"; echo "tag=$tag"; echo "rebased=$rebased"; echo "skip=$skip"
@@ -143,5 +143,5 @@ jobs:
             echo '补丁列表：'
             git log --format='- %s' "${UPSTREAM}..${SHA}"
           } > notes.md
-          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md \
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md \
             dist/sub2api-linux-amd64.gz dist/sub2api-linux-amd64.sha256
