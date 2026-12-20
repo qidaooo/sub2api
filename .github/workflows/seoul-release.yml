@@ -1,0 +1,147 @@
+name: Seoul release
+
+# 把 seoul/patches 分支上的自定义补丁（Codex 中断 + 账户评估）临时叠到官方最新正式版上，
+# 测试通过后编译 linux/amd64 二进制并发布为 seoul-v<版本> release。
+# relay2 上的 sub2api-autoupdate.timer 会拉取最新的 seoul-v* release 并在空闲时切换。
+# 叠好的源码不推回仓库（GITHUB_TOKEN 无权推送含 workflow 改动的提交）；
+# 补丁冲突时本次失败、GitHub 发邮件，线上保持旧版本，人工解决后把 seoul/patches 改基到新版本即可。
+
+on:
+  schedule:
+    - cron: '23 */4 * * *'
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: '指定官方版本（留空 = 官方最新正式版）'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: seoul-release
+  cancel-in-progress: false
+
+env:
+  PATCH_BRANCH: seoul/patches
+  UPSTREAM_REPO: Wei-Shaw/sub2api
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.PATCH_BRANCH }}
+          fetch-depth: 0
+
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+          git config user.name 'seoul-release-bot'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch -q --tags upstream
+          latest="${REQUESTED_TAG:-$(gh release view -R "$UPSTREAM_REPO" --json tagName -q .tagName)}"
+          [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::官方版本号异常: $latest"; exit 1; }
+          git rev-parse -q --verify "refs/tags/$latest^{commit}" >/dev/null
+          patch=$(git rev-parse HEAD)
+          base=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD)
+          echo "官方最新 $latest，补丁当前基于 $base"
+          rebased=false
+          if [[ "$base" != "$latest" ]]; then
+            if ! git merge-base --is-ancestor "$base" "$latest"; then
+              echo "::error::$latest 不是 $base 的后续版本，停止"; exit 1
+            fi
+            if ! git rebase --onto "$latest" "$base"; then
+              git rebase --abort || true
+              echo "::error::补丁无法自动叠到 $latest 上，需要人工处理冲突（线上保持旧版本）"
+              exit 1
+            fi
+            rebased=true
+          fi
+          sha=$(git rev-parse HEAD)
+          # 版本号用补丁分支的 commit（仓库里真实存在），同一官方版本 + 同一补丁只发布一次
+          version="${latest#v}-seoul.${patch:0:8}"
+          tag="seoul-v${version}"
+          skip=false
+          if gh release view "$tag" >/dev/null 2>&1; then skip=true; echo "$tag 已发布，跳过"; fi
+          {
+            echo "patch=$patch"; echo "sha=$sha"; echo "upstream=$latest"; echo "base=$base"
+            echo "version=$version"; echo "tag=$tag"; echo "rebased=$rebased"; echo "skip=$skip"
+          } >> "$GITHUB_OUTPUT"
+          git log --oneline "$latest..HEAD"
+
+      - uses: actions/setup-go@v6
+        if: steps.plan.outputs.skip != 'true'
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - uses: pnpm/action-setup@v6
+        if: steps.plan.outputs.skip != 'true'
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v6
+        if: steps.plan.outputs.skip != 'true'
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Build frontend
+        if: steps.plan.outputs.skip != 'true'
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Backend unit tests
+        if: steps.plan.outputs.skip != 'true'
+        working-directory: backend
+        run: go test -tags=unit ./...
+
+      - name: Build binary
+        if: steps.plan.outputs.skip != 'true'
+        working-directory: backend
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          SHA: ${{ steps.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p ../dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embed -trimpath \
+            -ldflags "-s -w -X main.Version=${VERSION} -X main.Commit=${SHA:0:8} -X main.Date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -o ../dist/sub2api ./cmd/server
+          cd ../dist
+          ./sub2api --version 2>&1 | tee version.txt
+          grep -F "$VERSION" version.txt
+          sha256sum sub2api | cut -d' ' -f1 > sub2api-linux-amd64.sha256
+          gzip -9 -c sub2api > sub2api-linux-amd64.gz
+          ls -la
+
+      - name: Publish release
+        if: steps.plan.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          SHA: ${{ steps.plan.outputs.sha }}
+          PATCH: ${{ steps.plan.outputs.patch }}
+          UPSTREAM: ${{ steps.plan.outputs.upstream }}
+        run: |
+          set -euo pipefail
+          {
+            echo "官方 ${UPSTREAM} + 首尔自定义补丁（${PATCH_BRANCH} @ ${PATCH:0:8}，叠加后源码 ${SHA:0:8} 未推送）"
+            echo
+            echo '补丁列表：'
+            git log --format='- %s' "${UPSTREAM}..${SHA}"
+          } > notes.md
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md \
+            dist/sub2api-linux-amd64.gz dist/sub2api-linux-amd64.sha256
