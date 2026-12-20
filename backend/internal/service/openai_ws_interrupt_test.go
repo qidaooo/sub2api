@@ -64,7 +64,7 @@ func TestOpenAIWSInterruptOAuth(t *testing.T) {
 			defer cancel()
 			client, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
 			require.NoError(t, err)
-			defer client.CloseNow()
+			defer func() { _ = client.CloseNow() }()
 			read := func(kind string) {
 				t.Helper()
 				_, frame, err := client.Read(ctx)

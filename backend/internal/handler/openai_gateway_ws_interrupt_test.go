@@ -51,7 +51,7 @@ func TestOpenAIResponsesWebSocket_Interrupt(t *testing.T) {
 				if err != nil {
 					return
 				}
-				defer ws.CloseNow()
+				defer func() { _ = ws.CloseNow() }()
 				connection := connections.Add(1)
 				ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 				defer cancel()
@@ -140,7 +140,7 @@ func TestOpenAIResponsesWebSocket_LateInterrupt(t *testing.T) {
 				if err != nil {
 					return
 				}
-				defer ws.CloseNow()
+				defer func() { _ = ws.CloseNow() }()
 				ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 				defer cancel()
 				for _, reply := range []string{interruptCompleted, nextCompleted} {
