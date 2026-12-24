@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -139,17 +140,23 @@ func TestCodexEvalRetries(t *testing.T) {
 		}
 	})
 	t.Run("cancel during backoff", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		calls := 0
-		sender = func(context.Context, int64, []byte, http.Header) (*http.Response, error) {
-			calls++
-			time.AfterFunc(time.Millisecond, cancel)
-			return modelTestResponse("", 503), nil
-		}
-		_, attempts, err := askCodex(ctx, auth, "literal", "", "", "prompt", answerTimeout, nil, nil)
-		if !errors.Is(err, context.Canceled) || attempts != 1 || calls != 1 {
-			t.Fatalf("attempts=%d calls=%d err=%v", attempts, calls, err)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls := 0
+			sender = func(context.Context, int64, []byte, http.Header) (*http.Response, error) {
+				calls++
+				time.AfterFunc(time.Millisecond, cancel)
+				return modelTestResponse("", 503), nil
+			}
+			_, attempts, err := askCodex(ctx, auth, "literal", "", "", "prompt", answerTimeout, nil, nil)
+			if !errors.Is(err, context.Canceled) || attempts != 1 || calls != 1 {
+				t.Fatalf("attempts=%d calls=%d err=%v", attempts, calls, err)
+			}
+			if elapsed := time.Since(start); elapsed != time.Millisecond {
+				t.Fatalf("cancellation took %v, want 1ms before the first retry", elapsed)
+			}
+		})
 	})
 }
